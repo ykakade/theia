@@ -19,7 +19,7 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { URI } from '@theia/core';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
-import { parseSkillFile } from '@theia/ai-core/lib/common/skill';
+import { BuiltInSkill, parseSkillFile } from '@theia/ai-core/lib/common/skill';
 import { GET_SKILL_FILE_CONTENT_FUNCTION_ID, LIST_SKILLS_FUNCTION_ID } from '../common/workspace-functions.js';
 
 @injectable()
@@ -111,8 +111,12 @@ export class GetSkillFileContent implements ToolProvider {
             return JSON.stringify({ error: `Skill not found: ${skillName}` });
         }
 
-        const skillFileUri = URI.fromFilePath(skill.location);
         const trimmedPath = typeof relativePath === 'string' ? relativePath.trim() : '';
+        if (BuiltInSkill.is(skill)) {
+            return this.getBuiltInSkillFileContent(skill, trimmedPath);
+        }
+
+        const skillFileUri = URI.fromFilePath(skill.location);
         if (trimmedPath) {
             const resourceUri = this.resolveSkillResource(skillFileUri, trimmedPath);
             if (!resourceUri) {
@@ -132,6 +136,21 @@ export class GetSkillFileContent implements ToolProvider {
         } catch (error) {
             return JSON.stringify({ error: `Failed to load skill content: ${error}` });
         }
+    }
+
+    /** A built-in skill has no files on disk: its content and supporting files are kept in memory. */
+    protected getBuiltInSkillFileContent(skill: BuiltInSkill, relativePath: string): string {
+        if (!relativePath) {
+            return skill.content;
+        }
+        if (!BuiltInSkill.normalizePath(relativePath)) {
+            return JSON.stringify({ error: `Path must be relative and stay within the directory of skill '${skill.qualifiedName}': ${relativePath}` });
+        }
+        const content = BuiltInSkill.getFile(skill, relativePath);
+        if (content === undefined) {
+            return JSON.stringify({ error: `Failed to load skill file '${relativePath}': the built-in skill '${skill.qualifiedName}' has no such file` });
+        }
+        return content;
     }
 
     /** Resolves `relativePath` against the skill directory, or returns `undefined` if it would leave it. */

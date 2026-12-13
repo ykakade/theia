@@ -28,7 +28,7 @@ import { Container } from '@theia/core/shared/inversify';
 import { SkillsVariableContribution, SKILLS_VARIABLE, SKILL_VARIABLE, ResolvedSkillsVariable } from './skills-variable-contribution.js';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { SkillService } from './skill-service.js';
-import { Skill } from '../common/skill.js';
+import { BuiltInSkill, Skill } from '../common/skill.js';
 
 disableJSDOM();
 
@@ -311,6 +311,26 @@ This is the skill content.`
             );
 
             expect(result).to.be.undefined;
+        });
+
+        it('should return the content of a built-in skill without reading a file', async () => {
+            const skill: BuiltInSkill = {
+                name: 'my-skill',
+                qualifiedName: 'my-skill',
+                description: 'A built-in skill',
+                location: BuiltInSkill.location('my-skill'),
+                scope: 'builtin',
+                content: '# Built-in content'
+            };
+            skillService.getSkill.withArgs('my-skill').returns(skill);
+
+            const result = await contribution.resolve(
+                { variable: SKILL_VARIABLE, arg: 'my-skill' },
+                {}
+            );
+
+            expect(result?.value).to.equal('# Built-in content');
+            expect(mockFileService.read.called).to.be.false;
         });
     });
 });

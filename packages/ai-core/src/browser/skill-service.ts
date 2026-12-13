@@ -24,9 +24,12 @@ import { FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/f
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { AICorePreferences, PREFERENCE_NAME_SKILL_DIRECTORIES } from '../common/ai-core-preferences.js';
 import {
+    BuiltInSkill,
+    BuiltInSkillDefinition,
     Skill,
     SkillDescription,
     SkillDirectoryEntry,
+    SkillDirectoryTier,
     SKILL_FILE_NAME,
     validateSkillDescription,
     parseSkillFile,
@@ -45,6 +48,18 @@ export const SkillDirectoryContribution = Symbol('SkillDirectoryContribution');
 export interface SkillDirectoryContribution {
     /** Entries carrying a {@link SkillDirectoryEntry.qualifier} have their skills prefixed with it. */
     getSkillDirectories(): MaybePromise<SkillDirectoryEntry[]>;
+    readonly onDidChange?: Event<void>;
+}
+
+export const SkillContribution = Symbol('SkillContribution');
+/**
+ * Contributes built-in skills, e.g. the skills a Theia extension or product ships by default. They form
+ * the lowest-precedence `builtin` scope: a workspace, user or plugin skill of the same name shadows them,
+ * which is how users customize a built-in skill.
+ */
+export interface SkillContribution {
+    getSkills(): MaybePromise<BuiltInSkillDefinition[]>;
+    /** Fire to have the skills collected again, e.g. after the contributed skills changed. */
     readonly onDidChange?: Event<void>;
 }
 
@@ -88,6 +103,10 @@ export class DefaultSkillService implements SkillService, Disposable {
     @named(SkillDirectoryContribution)
     protected readonly skillDirectoryContributions: ContributionProvider<SkillDirectoryContribution>;
 
+    @inject(ContributionProvider)
+    @named(SkillContribution)
+    protected readonly skillContributions: ContributionProvider<SkillContribution>;
+
     /** Keyed by {@link Skill.qualifiedName}. */
     protected skills = new Map<string, Skill>();
     /** Watchers of the current scan; disposed and rebuilt on every rescan. */
@@ -115,7 +134,7 @@ export class DefaultSkillService implements SkillService, Disposable {
 
     @postConstruct()
     protected init(): void {
-        for (const contribution of this.skillDirectoryContributions.getContributions()) {
+        for (const contribution of [...this.skillDirectoryContributions.getContributions(), ...this.skillContributions.getContributions()]) {
             if (contribution.onDidChange) {
                 this.toDisposeOnServiceDispose.push(contribution.onDidChange(() => this.scheduleUpdate()));
             }
@@ -252,6 +271,7 @@ export class DefaultSkillService implements SkillService, Disposable {
             .map(dir => Path.untildify(dir, homePath));
         const defaultSkillsDirs = await this.getDefaultSkillsDirectoryPaths();
         const pluginSkillsDirs = await this.getContributedSkillDirectories();
+        const builtInSkills = await this.getContributedSkills();
 
         const directories = combineSkillDirectories(workspaceSkillsDirs, configuredDirectories, defaultSkillsDirs, pluginSkillsDirs)
             .map(entry => ({ ...entry, uri: URI.fromFilePath(entry.path) }));
@@ -262,7 +282,11 @@ export class DefaultSkillService implements SkillService, Disposable {
         this.watchedDirectories = new Set(directories.filter(({ tier }) => tier !== 'configured').map(({ uri }) => uri));
 
         for (const { uri, tier, qualifier } of directories) {
-            await this.processSkillDirectory(uri, tier === 'configured', newSkills, qualifier);
+            await this.processSkillDirectory(uri, tier === 'configured', newSkills, qualifier, tier);
+        }
+        // Last, so that any skill from a directory shadows a built-in skill of the same name.
+        for (const definition of builtInSkills) {
+            this.addBuiltInSkill(definition, newSkills);
         }
 
         if (this.disposed) {
@@ -290,6 +314,48 @@ export class DefaultSkillService implements SkillService, Disposable {
         return entries;
     }
 
+    /** A failing contribution is skipped: one broken contribution must not cost every other skill. */
+    protected async getContributedSkills(): Promise<BuiltInSkillDefinition[]> {
+        const definitions: BuiltInSkillDefinition[] = [];
+        for (const contribution of this.skillContributions.getContributions()) {
+            try {
+                definitions.push(...await contribution.getSkills());
+            } catch (error) {
+                this.logger.error(`Failed to collect contributed skills: ${error}`);
+            }
+        }
+        return definitions;
+    }
+
+    protected addBuiltInSkill(definition: BuiltInSkillDefinition, skills: Map<string, Skill>): void {
+        if (!SkillDescription.is(definition) || typeof definition.content !== 'string') {
+            this.logger.warn('Built-in skill: Invalid skill definition - missing required fields (name, description, content)');
+            return;
+        }
+        // A built-in skill has no directory, so its name is checked against itself.
+        const validationErrors = validateSkillDescription(definition, definition.name);
+        if (validationErrors.length > 0) {
+            this.logger.warn(`Built-in skill '${definition.name}': ${validationErrors.join('; ')}`);
+            return;
+        }
+        const existing = skills.get(definition.name);
+        if (existing) {
+            if (BuiltInSkill.is(existing)) {
+                this.logger.warn(`Skill '${definition.name}': Duplicate built-in skill found, using first contributed instance`);
+            } else {
+                this.logger.debug(`Built-in skill '${definition.name}' is shadowed by '${existing.location}'`);
+            }
+            return;
+        }
+        const skill: BuiltInSkill = {
+            ...definition,
+            location: BuiltInSkill.location(definition.name),
+            qualifiedName: definition.name,
+            scope: 'builtin'
+        };
+        skills.set(skill.qualifiedName, skill);
+    }
+
     protected getWorkspaceSkillsDirectoryPaths(): string[] {
         return this.workspaceService.tryGetRoots().flatMap(root => [
             root.resource.resolve('.prompts/skills').path.fsPath(),
@@ -312,7 +378,8 @@ export class DefaultSkillService implements SkillService, Disposable {
         dirURI: URI,
         configured: boolean,
         skills: Map<string, Skill>,
-        qualifier?: string
+        qualifier?: string,
+        tier?: SkillDirectoryTier
     ): Promise<void> {
         try {
             const exists = await this.fileService.exists(dirURI);
@@ -340,7 +407,7 @@ export class DefaultSkillService implements SkillService, Disposable {
             this.toDispose.push(this.fileService.watch(dirURI, { recursive: true, excludes: [] }));
             for (const child of stat.children) {
                 if (child.isDirectory) {
-                    await this.loadSkillFromDirectory(child.resource, child.name, skills, qualifier);
+                    await this.loadSkillFromDirectory(child.resource, child.name, skills, qualifier, tier);
                 }
             }
         } catch (error) {
@@ -348,7 +415,13 @@ export class DefaultSkillService implements SkillService, Disposable {
         }
     }
 
-    protected async loadSkillFromDirectory(directoryUri: URI, directoryName: string, skills: Map<string, Skill>, qualifier?: string): Promise<void> {
+    protected async loadSkillFromDirectory(
+        directoryUri: URI,
+        directoryName: string,
+        skills: Map<string, Skill>,
+        qualifier?: string,
+        tier?: SkillDirectoryTier
+    ): Promise<void> {
         const skillFileUri = directoryUri.resolve(SKILL_FILE_NAME);
 
         const fileExists = await this.fileService.exists(skillFileUri);
@@ -386,7 +459,8 @@ export class DefaultSkillService implements SkillService, Disposable {
             const skill: Skill = {
                 ...parsed.metadata,
                 location: skillFileUri.path.fsPath(),
-                qualifiedName
+                qualifiedName,
+                scope: tier
             };
 
             skills.set(qualifiedName, skill);

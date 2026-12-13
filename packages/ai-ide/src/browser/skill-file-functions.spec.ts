@@ -26,7 +26,7 @@ import { Container } from '@theia/core/shared/inversify';
 import { URI } from '@theia/core';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
-import { Skill } from '@theia/ai-core/lib/common/skill';
+import { BuiltInSkill, Skill } from '@theia/ai-core/lib/common/skill';
 import { GetSkillFileContent, ListSkills } from './skill-file-functions.js';
 
 disableJSDOM();
@@ -107,6 +107,16 @@ describe('GetSkillFileContent', () => {
     beforeEach(() => {
         readUris = [];
         const skill: Skill = { name: 'pdf', qualifiedName: 'pdf', description: 'PDF', location: skillLocation };
+        const builtInSkill: BuiltInSkill = {
+            name: 'builtin-pdf',
+            qualifiedName: 'builtin-pdf',
+            description: 'Built-in PDF',
+            location: BuiltInSkill.location('builtin-pdf'),
+            scope: 'builtin',
+            content: 'See references/REFERENCE.md of the built-in skill',
+            files: { 'references/REFERENCE.md': 'built-in reference content' }
+        };
+        const skills: Record<string, Skill> = { pdf: skill, 'builtin-pdf': builtInSkill };
         const fileService = {
             read: async (uri: URI) => {
                 readUris.push(uri.toString());
@@ -118,7 +128,7 @@ describe('GetSkillFileContent', () => {
             }
         };
         const container = new Container();
-        container.bind(SkillService).toConstantValue({ getSkill: (name: string) => name === 'pdf' ? skill : undefined } as unknown as SkillService);
+        container.bind(SkillService).toConstantValue({ getSkill: (name: string) => skills[name] } as unknown as SkillService);
         container.bind(FileService).toConstantValue(fileService as unknown as FileService);
         container.bind(GetSkillFileContent).toSelf();
         tool = container.get(GetSkillFileContent);
@@ -150,5 +160,26 @@ describe('GetSkillFileContent', () => {
 
     it('reports an unknown skill', async () => {
         expect(await call({ skillName: 'unknown', path: 'references/REFERENCE.md' })).to.contain('Skill not found');
+    });
+
+    describe('built-in skill', () => {
+        it('returns the content without reading a file', async () => {
+            expect(await call({ skillName: 'builtin-pdf' })).to.equal('See references/REFERENCE.md of the built-in skill');
+            expect(readUris).to.be.empty;
+        });
+
+        it('returns a supporting file by its relative path', async () => {
+            expect(await call({ skillName: 'builtin-pdf', path: './references/../references/REFERENCE.md' })).to.equal('built-in reference content');
+            expect(readUris).to.be.empty;
+        });
+
+        it('rejects a path that leaves the skill directory', async () => {
+            expect(await call({ skillName: 'builtin-pdf', path: '../pdf/SKILL.md' })).to.contain('must be relative and stay within the directory');
+            expect(readUris).to.be.empty;
+        });
+
+        it('reports a missing supporting file', async () => {
+            expect(await call({ skillName: 'builtin-pdf', path: 'references/MISSING.md' })).to.contain('Failed to load skill file');
+        });
     });
 });

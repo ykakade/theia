@@ -76,7 +76,7 @@ import { AIActivationService, AIActivationServiceImpl } from './ai-activation-se
 import { AgentService, AgentServiceImpl } from '../common/agent-service.js';
 import { AICommandHandlerFactory } from './ai-command-handler-factory.js';
 import { AISettingsService } from '../common/settings-service.js';
-import { DefaultSkillService, SkillDirectoryContribution, SkillService } from './skill-service.js';
+import { DefaultSkillService, SkillContribution, SkillDirectoryContribution, SkillService } from './skill-service.js';
 import { SkillPromptCoordinator } from './skill-prompt-coordinator.js';
 import { AiCoreCommandContribution } from './ai-core-command-contribution.js';
 import { PromptVariableContribution } from './prompt-variable-contribution.js';
@@ -155,6 +155,7 @@ export default new ContainerModule(bind => {
     bind(CommandContribution).toService(AgentsMdFrontendApplicationContribution);
 
     bindRootContributionProvider(bind, SkillDirectoryContribution);
+    bindRootContributionProvider(bind, SkillContribution);
 
     bindRootContributionProvider(bind, AIVariableContribution);
     bind(DefaultFrontendVariableService).toSelf().inSingletonScope();

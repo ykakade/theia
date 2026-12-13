@@ -22,7 +22,7 @@ import {
 } from '../common/variable-service.js';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { SkillService } from './skill-service.js';
-import { parseSkillFile, Skill } from '../common/skill.js';
+import { BuiltInSkill, parseSkillFile, Skill } from '../common/skill.js';
 
 export const SKILLS_VARIABLE: AIVariable = {
     id: 'skills',
@@ -118,6 +118,10 @@ export class SkillsVariableContribution implements AIVariableContribution, AIVar
         if (!skill) {
             this.logger.warn(`Skill not found: ${skillName}`);
             return undefined;
+        }
+
+        if (BuiltInSkill.is(skill)) {
+            return { variable: request.variable, value: skill.content };
         }
 
         try {

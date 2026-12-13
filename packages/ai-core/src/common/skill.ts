@@ -93,6 +93,89 @@ export interface Skill extends SkillDescription {
      * skills, which is why it keys the registry.
      */
     qualifiedName: string;
+    /** Where the skill comes from. Not set by older {@link SkillService} implementations. */
+    scope?: SkillScope;
+}
+
+/**
+ * Provenance of a skill, from highest to lowest precedence: `workspace`, `configured`, `default` (the
+ * user's skill directories), `plugin`, `builtin`. A skill shadows every lower-precedence skill of the
+ * same qualified name.
+ */
+export type SkillScope = SkillDirectoryTier | 'builtin';
+
+/**
+ * A skill that a Theia extension contributes in code, see `SkillContribution`. It has no
+ * `SKILL.md` on disk: the content and the supporting files are kept in memory.
+ */
+export interface BuiltInSkillDefinition extends SkillDescription {
+    /** The markdown body of the skill, i.e. `SKILL.md` without its frontmatter. */
+    content: string;
+    /**
+     * Supporting files of the skill, keyed by their path relative to the skill directory
+     * (e.g. `references/REFERENCE.md`), which is how the skill content refers to them.
+     */
+    files?: Record<string, string>;
+}
+
+/**
+ * A discovered {@link BuiltInSkillDefinition}. Its {@link Skill.location} is a virtual path that does not
+ * exist on disk, so read the content from here instead of from the location.
+ */
+export interface BuiltInSkill extends Skill, BuiltInSkillDefinition {
+    scope: 'builtin';
+}
+
+export namespace BuiltInSkill {
+    export function is(skill: Skill): skill is BuiltInSkill {
+        return skill.scope === 'builtin' && typeof (skill as Partial<BuiltInSkill>).content === 'string';
+    }
+
+    /** The virtual {@link Skill.location} of a built-in skill. */
+    export function location(name: string): string {
+        return `builtin:/skills/${name}/${SKILL_FILE_NAME}`;
+    }
+
+    /**
+     * Normalizes a path relative to the skill directory to the form of the {@link BuiltInSkillDefinition.files}
+     * keys, e.g. `./references/../references\REFERENCE.md` to `references/REFERENCE.md`.
+     * Returns `undefined` for an absolute path or for one that leaves the skill directory.
+     */
+    export function normalizePath(relativePath: string): string | undefined {
+        const posixPath = relativePath.trim().replace(/\\/g, '/');
+        if (posixPath.startsWith('/') || /^[a-zA-Z]:/.test(posixPath)) {
+            return undefined;
+        }
+        const segments: string[] = [];
+        for (const segment of posixPath.split('/')) {
+            if (segment === '..') {
+                if (segments.length === 0) {
+                    return undefined;
+                }
+                segments.pop();
+            } else if (segment !== '' && segment !== '.') {
+                segments.push(segment);
+            }
+        }
+        return segments.length > 0 ? segments.join('/') : undefined;
+    }
+
+    /**
+     * The content of a supporting file of the skill, or `undefined` if the skill has no such file.
+     * Throws if the path is absolute or leaves the skill directory.
+     */
+    export function getFile(skill: BuiltInSkillDefinition, relativePath: string): string | undefined {
+        const normalizedPath = normalizePath(relativePath);
+        if (!normalizedPath) {
+            throw new Error(`Path must be relative and stay within the directory of skill '${skill.name}': ${relativePath}`);
+        }
+        for (const [path, content] of Object.entries(skill.files ?? {})) {
+            if (normalizePath(path) === normalizedPath) {
+                return content;
+            }
+        }
+        return undefined;
+    }
 }
 
 export namespace Skill {
@@ -170,7 +253,7 @@ export function parseSkillFile(content: string): { metadata: SkillDescription | 
     return { metadata, content: body };
 }
 
-/** Provenance tier of a skill directory, used to dispatch tier-specific processing. */
+/** Provenance tier of a skill directory, used to dispatch tier-specific processing. See also {@link SkillScope}. */
 export type SkillDirectoryTier = 'workspace' | 'configured' | 'default' | 'plugin';
 
 /**

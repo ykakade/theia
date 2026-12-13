@@ -38,6 +38,7 @@ import { bindModeChatAgentContribution } from './chat/mode-chat-agent-contributi
 import { bindOriginalStateTestAgentContribution } from './chat/original-state-test-agent-contribution.js';
 import { bindCustomResponseContentRendererContribution } from './chat/custom-response-content-agent-contribution.js';
 import { bindSampleChatCommandContribution } from './chat/sample-chat-command-contribution.js';
+import { bindSampleSkillContribution } from './chat/sample-skill-contribution.js';
 import { bindSampleCodeCompletionVariableContribution } from './ai-code-completion/sample-code-completion-variable-contribution.js';
 import { bindSampleChatNodeToolbarPreferences } from './chat/sample-chat-node-toolbar-preferences.js';
 import { bindSampleChatToolbarConfigurationCategory } from './ai-configuration/sample-chat-toolbar-configuration-category.js';
@@ -62,6 +63,7 @@ export default new ContainerModule((
     bindCustomResponseContentRendererContribution(bind);
     bindChatNodeToolbarActionContribution(bind);
     bindSampleChatCommandContribution(bind);
+    bindSampleSkillContribution(bind);
     bindDynamicLabelProvider(bind);
     bindSampleUnclosableView(bind);
     bindSampleExtractableView(bind);

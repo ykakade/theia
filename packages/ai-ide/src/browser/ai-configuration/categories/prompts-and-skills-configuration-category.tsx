@@ -20,9 +20,9 @@ import { PREFERENCE_NAME_SKILL_DIRECTORIES } from '@theia/ai-core/lib/common/ai-
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
 import { AgentPluginUiBridge, InstalledAgentPluginInfo } from '@theia/ai-core/lib/browser/agent-plugin-ui-bridge';
 import { SkillRegistryUiBridge } from '@theia/ai-core/lib/browser/skill-registry-ui-bridge';
-import { Skill } from '@theia/ai-core/lib/common/skill';
+import { BuiltInSkill, Skill } from '@theia/ai-core/lib/common/skill';
 import { isCustomizedPromptFragment, PromptFragment, PromptService } from '@theia/ai-core/lib/common/prompt-service';
-import { Emitter, Event, ILogger, nls, URI } from '@theia/core';
+import { Emitter, Event, ILogger, MEMORY_TEXT_READONLY, nls, URI } from '@theia/core';
 import { codicon, open, OpenerService } from '@theia/core/lib/browser';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { DisposableCollection } from '@theia/core/lib/common';
@@ -231,6 +231,7 @@ export class PromptsAndSkillsConfigurationCategory extends SinglePageCategoryRen
         const metadata = skill.metadata ? Object.entries(skill.metadata) : [];
         const plugin = this.getOwningPlugin(skill);
         const origins = this.getSkillOrigins(skill);
+        const builtIn = BuiltInSkill.is(skill);
         const pills: string[] = [];
         if (tools.length > 0) {
             pills.push(nls.localizeByDefault('{0} tools', tools.length));
@@ -244,11 +245,18 @@ export class PromptsAndSkillsConfigurationCategory extends SinglePageCategoryRen
             filterText: `${skill.qualifiedName} ${skill.description ?? ''} ${plugin?.name ?? ''}`.toLocaleLowerCase(),
             actions: <CollapsibleRowAction
                 iconClass={codicon('edit')}
-                label={nls.localize('theia/ai/ide/skillsConfiguration/openSkillFile', 'Open SKILL.md')}
+                label={builtIn
+                    ? nls.localize('theia/ai/ide/skillsConfiguration/viewBuiltInSkill', 'View built-in skill')
+                    : nls.localize('theia/ai/ide/skillsConfiguration/openSkillFile', 'Open SKILL.md')}
                 onActivate={() => this.openSkill(skill)}
             />,
             body: <>
-                <AiConfigurationValueRow label={nls.localizeByDefault('Location')} value={skill.location} onCopy={this.copyValue} />
+                {builtIn
+                    ? <div className='ai-variable-section-note'>
+                        {nls.localize('theia/ai/ide/skillsConfiguration/builtInNote',
+                            'Contributed by an extension. A skill of the same name in a workspace or user skill directory overrides it.')}
+                    </div>
+                    : <AiConfigurationValueRow label={nls.localizeByDefault('Location')} value={skill.location} onCopy={this.copyValue} />}
                 {(skill.license || skill.compatibility || metadata.length > 0) && <div className='ai-variable-section'>
                     <div className='ai-variable-section-label'>{nls.localize('theia/ai/ide/skillsConfiguration/frontmatter', 'Frontmatter')}</div>
                     {skill.license && <AiConfigurationValueRow
@@ -359,16 +367,27 @@ export class PromptsAndSkillsConfigurationCategory extends SinglePageCategoryRen
     }
 
     protected openSkill(skill: Skill): void {
-        open(this.openerService, URI.fromFilePath(skill.location));
+        open(this.openerService, this.getSkillUri(skill));
+    }
+
+    /** A built-in skill has no file on disk, so it opens as a read-only in-memory document. */
+    protected getSkillUri(skill: Skill): URI {
+        if (BuiltInSkill.is(skill)) {
+            return new URI().withScheme(MEMORY_TEXT_READONLY).withPath(`/${skill.name}/SKILL.md`).withQuery(skill.content);
+        }
+        return URI.fromFilePath(skill.location);
     }
 
     /**
-     * The registry entry a skill was installed from, or the Agent Plugin that contributed it - never
-     * both: the registry installs a skill into a root of its own, a plugin ships it inside the plugin.
-     * Empty for a workspace or configured skill, which is the common case, and always empty without
-     * `@theia/ai-registry`, which binds both bridges.
+     * Built-in for a skill an extension contributes in code. Otherwise the registry entry a skill was
+     * installed from, or the Agent Plugin that contributed it - never both: the registry installs a skill
+     * into a root of its own, a plugin ships it inside the plugin. Empty for a workspace or configured
+     * skill, which is the common case, and always empty without `@theia/ai-registry`, which binds both bridges.
      */
     protected getSkillOrigins(skill: Skill): AiConfigurationOrigin[] | undefined {
+        if (BuiltInSkill.is(skill)) {
+            return [AiConfigurationOrigin.builtIn()];
+        }
         const plugin = this.getOwningPlugin(skill);
         if (plugin) {
             return [AiConfigurationOrigin.agentPlugin(plugin, () => this.agentPluginUiBridge?.revealPlugin(plugin.pluginId))];

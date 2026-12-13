@@ -20,9 +20,9 @@ import { InstalledAgentPluginInfo } from '@theia/ai-core/lib/browser/agent-plugi
 import * as React from '@theia/core/shared/react';
 
 /**
- * Where a configuration entry came from, when that is not the user: an AI registry entry, or an Agent
- * Plugin that contributed it. Built through {@link AiConfigurationOrigin.registry} or
- * {@link AiConfigurationOrigin.agentPlugin} rather than by hand, so that the same origin reads the same
+ * Where a configuration entry came from, when that is not the user: an AI registry entry, an Agent
+ * Plugin that contributed it, or the application itself. Built through {@link AiConfigurationOrigin.registry},
+ * {@link AiConfigurationOrigin.agentPlugin} or {@link AiConfigurationOrigin.builtIn} rather than by hand, so that the same origin reads the same
  * on every page - an entry's provenance is surfaced in an overview list, on a detail header and in a
  * collapsible row, and those diverged while each page phrased it for itself.
  */
@@ -68,6 +68,15 @@ export namespace AiConfigurationOrigin {
             iconClass: codicon('package'),
             tooltip: nls.localize('theia/ai/core/aiConfiguration/origin/openAgentPlugin', 'Open the Agent Plugin that provides this: {0}', plugin.name),
             activate: reveal
+        };
+    }
+
+    /** An entry that a Theia extension ships with the application, e.g. a built-in skill. There is nothing to open. */
+    export function builtIn(): AiConfigurationOrigin {
+        return {
+            label: nls.localizeByDefault('Built-in'),
+            iconClass: codicon('library'),
+            tooltip: nls.localize('theia/ai/core/aiConfiguration/origin/builtInTooltip', 'Shipped with the application by an extension')
         };
     }
 }

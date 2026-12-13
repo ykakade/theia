@@ -21,9 +21,9 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
-import { Event } from '@theia/core';
+import { Event, MEMORY_TEXT_READONLY, URI } from '@theia/core';
 import { PromptFragment } from '@theia/ai-core/lib/common/prompt-service';
-import { Skill } from '@theia/ai-core/lib/common/skill';
+import { BuiltInSkill, Skill } from '@theia/ai-core/lib/common/skill';
 import { AgentPluginUiBridge, InstalledAgentPluginInfo } from '@theia/ai-core/lib/browser/agent-plugin-ui-bridge';
 import { SkillRegistryUiBridge } from '@theia/ai-core/lib/browser/skill-registry-ui-bridge';
 import { AiConfigurationCategoryId } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
@@ -221,6 +221,39 @@ describe('PromptsAndSkillsConfigurationCategory', () => {
             } satisfies SkillRegistryUiBridge;
 
             expect(skillRow(category, contributed).origins?.map(origin => origin.label)).to.deep.equal(['via BigQuery']);
+        });
+    });
+
+    describe('built-in skills', () => {
+
+        const builtIn: BuiltInSkill = {
+            name: 'commit-message',
+            qualifiedName: 'commit-message',
+            description: 'Write a commit message',
+            location: BuiltInSkill.location('commit-message'),
+            scope: 'builtin',
+            content: '# Commit message\n\nUse the imperative mood.'
+        };
+
+        it('labels a built-in skill with the "Built-in" origin badge instead of a link', () => {
+            const origins = skillRow(categoryWithRegistrySkills([builtIn], {}), builtIn).origins;
+            expect(origins?.map(origin => origin.label)).to.deep.equal(['Built-in']);
+            expect(origins?.[0].activate).to.equal(undefined);
+        });
+
+        it('opens a built-in skill as a read-only in-memory document', () => {
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const uri = (categoryWith([builtIn], []) as any).getSkillUri(builtIn) as URI;
+            expect(uri.scheme).to.equal(MEMORY_TEXT_READONLY);
+            expect(uri.path.base).to.equal('SKILL.md');
+            expect(new URI(uri.toString()).query).to.equal(builtIn.content);
+        });
+
+        it('opens a skill on disk at its location', () => {
+            const onDisk = skill({});
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
+            const uri = (categoryWith([onDisk], []) as any).getSkillUri(onDisk) as URI;
+            expect(uri.toString()).to.equal(URI.fromFilePath(onDisk.location).toString());
         });
     });
 });

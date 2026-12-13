@@ -16,6 +16,7 @@
 
 import { expect } from 'chai';
 import {
+    BuiltInSkill,
     SKILL_FILE_NAME,
     Skill,
     SkillDescription,
@@ -316,6 +317,42 @@ describe('Skill Types', () => {
             expect(combineSkillDirectories(['/workspace/skills'], [], [])).to.deep.equal([
                 { path: '/workspace/skills', tier: 'workspace' }
             ]);
+        });
+    });
+
+    describe('BuiltInSkill', () => {
+        const skill: BuiltInSkill = {
+            name: 'pdf',
+            qualifiedName: 'pdf',
+            description: 'PDF',
+            location: BuiltInSkill.location('pdf'),
+            scope: 'builtin',
+            content: 'See references/REFERENCE.md',
+            files: { 'references/REFERENCE.md': 'reference content', './scripts\\run.sh': 'script' }
+        };
+
+        it('is told apart from a skill on disk', () => {
+            expect(BuiltInSkill.is(skill)).to.be.true;
+            expect(BuiltInSkill.is({ name: 'pdf', qualifiedName: 'pdf', description: 'PDF', location: '/skills/pdf/SKILL.md', scope: 'default' })).to.be.false;
+            expect(BuiltInSkill.is({ name: 'pdf', qualifiedName: 'pdf', description: 'PDF', location: '/skills/pdf/SKILL.md' })).to.be.false;
+        });
+
+        it('normalizes paths relative to the skill directory', () => {
+            expect(BuiltInSkill.normalizePath('references/REFERENCE.md')).to.equal('references/REFERENCE.md');
+            expect(BuiltInSkill.normalizePath(' ./references/../references\\REFERENCE.md ')).to.equal('references/REFERENCE.md');
+        });
+
+        for (const path of ['../other/SKILL.md', 'references/../../other/SKILL.md', '/skills/other/SKILL.md', 'C:/skills/other/SKILL.md', '.', '']) {
+            it(`rejects '${path}'`, () => {
+                expect(BuiltInSkill.normalizePath(path)).to.be.undefined;
+                expect(() => BuiltInSkill.getFile(skill, path)).to.throw('must be relative and stay within the directory');
+            });
+        }
+
+        it('returns a supporting file by its relative path', () => {
+            expect(BuiltInSkill.getFile(skill, './references/REFERENCE.md')).to.equal('reference content');
+            expect(BuiltInSkill.getFile(skill, 'scripts/run.sh')).to.equal('script');
+            expect(BuiltInSkill.getFile(skill, 'references/MISSING.md')).to.be.undefined;
         });
     });
 });

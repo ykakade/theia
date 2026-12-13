@@ -28,12 +28,12 @@ try {
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { parseSkillFile, combineSkillDirectories, Skill, SkillDirectoryEntry } from '../common/skill.js';
+import { BuiltInSkill, BuiltInSkillDefinition, parseSkillFile, combineSkillDirectories, Skill, SkillDirectoryEntry } from '../common/skill.js';
 import { Path } from '@theia/core/lib/common/path';
 import { Disposable, Emitter, ILogger, Logger, URI } from '@theia/core';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/files';
-import { DefaultSkillService, SkillDirectoryContribution } from './skill-service.js';
+import { DefaultSkillService, SkillContribution, SkillDirectoryContribution } from './skill-service.js';
 
 disableJSDOM();
 
@@ -327,10 +327,13 @@ description: Skill with no content
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let preferenceChangedEmitter: Emitter<any>;
 
-        function createService(contributions: SkillDirectoryContribution[] = []): DefaultSkillService {
+        function createService(contributions: SkillDirectoryContribution[] = [], skillContributions: SkillContribution[] = []): DefaultSkillService {
             const service = new DefaultSkillService();
             (service as unknown as { skillDirectoryContributions: unknown }).skillDirectoryContributions = {
                 getContributions: () => contributions
+            };
+            (service as unknown as { skillContributions: unknown }).skillContributions = {
+                getContributions: () => skillContributions
             };
             (service as unknown as { preferences: unknown }).preferences = preferencesMock;
             (service as unknown as { fileService: unknown }).fileService = fileServiceMock;
@@ -765,6 +768,115 @@ description: Skill with no content
 
                 expect(service.getSkills().map(skill => skill.qualifiedName)).to.deep.equal(['bigquery-data-analytics:query-builder']);
                 onDidChangeEmitter.dispose();
+            });
+        });
+
+        describe('built-in skills', () => {
+
+            function contributingSkills(...definitions: BuiltInSkillDefinition[]): SkillContribution {
+                return { getSkills: () => definitions };
+            }
+
+            function definition(name: string, description = `built-in ${name}`): BuiltInSkillDefinition {
+                return { name, description, content: `Body of built-in ${name}`, files: { 'references/REFERENCE.md': 'reference' } };
+            }
+
+            async function initialize(service: DefaultSkillService): Promise<void> {
+                (service as unknown as { init: () => void }).init();
+                await workspaceServiceMock.ready;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+
+            it('adds contributed skills in the builtin scope with a virtual location', async () => {
+                const service = createService([], [contributingSkills(definition('commit-message'))]);
+                await initialize(service);
+
+                const skill = service.getSkill('commit-message');
+                expect(skill).to.not.be.undefined;
+                expect(BuiltInSkill.is(skill!)).to.be.true;
+                expect(skill).to.include({
+                    name: 'commit-message',
+                    qualifiedName: 'commit-message',
+                    description: 'built-in commit-message',
+                    content: 'Body of built-in commit-message',
+                    scope: 'builtin',
+                    location: BuiltInSkill.location('commit-message')
+                });
+            });
+
+            it('sets the scope of skills found in directories', async () => {
+                const pluginSkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                stubSkillsRoot(pluginSkills, 'query-builder');
+                stubSkillsRoot('/home/testuser/.theia-ide/skills', 'code-review');
+
+                const service = createService([{ getSkillDirectories: () => [{ path: pluginSkills, tier: 'plugin', qualifier: 'bigquery' }] }]);
+                await initialize(service);
+
+                expect(service.getSkill('code-review')?.scope).to.equal('default');
+                expect(service.getSkill('bigquery:query-builder')?.scope).to.equal('plugin');
+            });
+
+            it('lets a skill from a skill directory shadow a built-in skill of the same name', async () => {
+                stubSkillsRoot('/home/testuser/.agents/skills', 'code-review');
+
+                const service = createService([], [contributingSkills(definition('code-review'), definition('commit-message'))]);
+                await initialize(service);
+
+                const skill = service.getSkill('code-review');
+                expect(skill?.scope).to.equal('default');
+                expect(skill?.description).to.equal('from /home/testuser/.agents/skills');
+                expect(service.getSkills().map(s => s.qualifiedName).sort()).to.deep.equal(['code-review', 'commit-message']);
+                // Shadowing is how users customize a built-in skill, so it is not reported as a duplicate.
+                expect(loggerWarnSpy.calledWith(sinon.match(/Duplicate/))).to.be.false;
+            });
+
+            it('uses the first of two built-in skills of the same name', async () => {
+                const service = createService([], [
+                    contributingSkills(definition('commit-message', 'first')),
+                    contributingSkills(definition('commit-message', 'second'))
+                ]);
+                await initialize(service);
+
+                expect(service.getSkills()).to.have.length(1);
+                expect(service.getSkill('commit-message')?.description).to.equal('first');
+                expect(loggerWarnSpy.calledWith(sinon.match(/Duplicate built-in skill/))).to.be.true;
+            });
+
+            it('skips invalid built-in skills', async () => {
+                const service = createService([], [contributingSkills(
+                    definition('Not-Kebab'),
+                    { name: 'no-content', description: 'missing content' } as BuiltInSkillDefinition,
+                    definition('too-long', 'x'.repeat(1025)),
+                    definition('valid')
+                )]);
+                await initialize(service);
+
+                expect(service.getSkills().map(skill => skill.qualifiedName)).to.deep.equal(['valid']);
+                expect(loggerWarnSpy.callCount).to.equal(3);
+            });
+
+            it('keeps the remaining built-in skills when one contribution fails', async () => {
+                const failing: SkillContribution = { getSkills: () => { throw new Error('cannot provide skills'); } };
+                const service = createService([], [failing, contributingSkills(definition('commit-message'))]);
+                await initialize(service);
+
+                expect(service.getSkills().map(skill => skill.qualifiedName)).to.deep.equal(['commit-message']);
+            });
+
+            it('rescans when a contribution reports that its skills changed', async () => {
+                const onDidChangeEmitter = new Emitter<void>();
+                let definitions: BuiltInSkillDefinition[] = [];
+                const service = createService([], [{ getSkills: () => definitions, onDidChange: onDidChangeEmitter.event }]);
+                await initialize(service);
+                expect(service.getSkills()).to.have.length(0);
+
+                definitions = [definition('commit-message')];
+                onDidChangeEmitter.fire();
+                await new Promise(resolve => setTimeout(resolve, 100));
+
+                expect(service.getSkills().map(skill => skill.qualifiedName)).to.deep.equal(['commit-message']);
+                onDidChangeEmitter.dispose();
+                service.dispose();
             });
         });
     });
